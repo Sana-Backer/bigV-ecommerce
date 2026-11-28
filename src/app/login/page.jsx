@@ -3,7 +3,7 @@
 import React, { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Mail, Lock, Eye, EyeOff, Loader2, ArrowLeft, AlertCircle } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, Loader2, ArrowLeft, AlertCircle, Info } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { userLoginApi } from "@/services/auth";
 
@@ -14,27 +14,55 @@ function LoginContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
 
   // Get redirect path or default to Home
   const redirectPath = searchParams.get("redirect") || "/";
 
+  useEffect(() => {
+    const emailParam = searchParams.get("email");
+    if (emailParam) {
+      setEmail(emailParam);
+    }
+  }, [searchParams]);
 
+  const handleEmailChange = (e) => {
+    setEmail(e.target.value);
+    if (errorMessage) setErrorMessage("");
+    if (fieldErrors.email) {
+      setFieldErrors(prev => ({ ...prev, email: null }));
+    }
+  };
+
+  const handlePasswordChange = (e) => {
+    setPassword(e.target.value);
+    if (errorMessage) setErrorMessage("");
+    if (fieldErrors.password) {
+      setFieldErrors(prev => ({ ...prev, password: null }));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError("");
+    setErrorMessage("");
+    setFieldErrors({});
 
-    if (!email || !password) {
-      setError("Please fill in all fields.");
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      const errs = {};
+      if (!trimmedEmail) errs.email = "Please enter your email address.";
+      if (!password) errs.password = "Please enter your password.";
+      setFieldErrors(errs);
+      setErrorMessage("Please fill in all required fields.");
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const response = await userLoginApi({ email, password });
+      const response = await userLoginApi({ email: trimmedEmail, password });
 
       if (response && (response.status === 200 || response.status === 201)) {
         const payload = response.data;
@@ -57,7 +85,7 @@ function LoginContent() {
             window.location.href = redirectPath;
           }, 300);
         } else {
-          setError("Invalid response format from server.");
+          setErrorMessage("Invalid response format from server. Please try again.");
           setIsLoading(false);
         }
       }
@@ -65,16 +93,11 @@ function LoginContent() {
       console.error("Login failed:", err);
       const errorData = err.response?.data;
       let errMsg = "Invalid email or password.";
+
       if (errorData) {
         if (errorData.errors) {
-          if (errorData.errors.non_field_errors) {
-            errMsg = Array.isArray(errorData.errors.non_field_errors)
-              ? errorData.errors.non_field_errors.join(" ")
-              : errorData.errors.non_field_errors;
-          } else {
-            const firstError = Object.values(errorData.errors)[0];
-            errMsg = Array.isArray(firstError) ? firstError.join(" ") : firstError;
-          }
+          const firstErr = errorData.errors.non_field_errors || Object.values(errorData.errors)[0];
+          errMsg = Array.isArray(firstErr) ? firstErr.join(" ") : String(firstErr);
         } else if (errorData.message && errorData.message !== "Validation failed.") {
           errMsg = errorData.message;
         } else if (errorData.detail) {
@@ -83,7 +106,8 @@ function LoginContent() {
       } else {
         errMsg = "Failed to connect to the server. Please try again.";
       }
-      setError(errMsg);
+
+      setErrorMessage(errMsg);
       setIsLoading(false);
     }
   };
@@ -147,20 +171,6 @@ function LoginContent() {
             </p>
           </div>
 
-          <AnimatePresence mode="wait">
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="mb-6 flex items-start gap-3 rounded-xl bg-rose-50 border border-rose-100 p-4 text-xs font-medium text-rose-800"
-              >
-                <AlertCircle className="h-4.5 w-4.5 shrink-0 text-rose-600 mt-0.5" />
-                <span>{error}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Email Address */}
             <div className="space-y-2">
@@ -176,10 +186,20 @@ function LoginContent() {
                   required
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6E4DD] bg-white py-3.5 pl-10 pr-4 text-sm text-[#2C332E] outline-none transition-all placeholder:text-[#A8B2A9] focus:border-[#8C968D] focus:ring-1 focus:ring-[#8C968D] font-medium"
+                  onChange={handleEmailChange}
+                  className={`w-full rounded-lg border bg-white py-3.5 pl-10 pr-4 text-sm text-[#2C332E] outline-none transition-all placeholder:text-[#A8B2A9] font-medium ${
+                    errorMessage || fieldErrors.email
+                      ? "border-[#E5A8A8] focus:border-[#C97B7B]"
+                      : "border-[#E6E4DD] focus:border-[#8C968D] focus:ring-1 focus:ring-[#8C968D]"
+                  }`}
                 />
               </div>
+              {fieldErrors.email && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-[#A84B4B] font-actor">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-[#A84B4B]" />
+                  <span>{fieldErrors.email}</span>
+                </div>
+              )}
             </div>
 
             {/* Password */}
@@ -201,8 +221,12 @@ function LoginContent() {
                   required
                   placeholder="••••••••"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6E4DD] bg-white py-3.5 pl-10 pr-11 text-sm text-[#2C332E] outline-none transition-all placeholder:text-[#A8B2A9] focus:border-[#8C968D] focus:ring-1 focus:ring-[#8C968D] font-medium"
+                  onChange={handlePasswordChange}
+                  className={`w-full rounded-lg border bg-white py-3.5 pl-10 pr-11 text-sm text-[#2C332E] outline-none transition-all placeholder:text-[#A8B2A9] font-medium ${
+                    errorMessage || fieldErrors.password
+                      ? "border-[#E5A8A8] focus:border-[#C97B7B]"
+                      : "border-[#E6E4DD] focus:border-[#8C968D] focus:ring-1 focus:ring-[#8C968D]"
+                  }`}
                 />
                 <button
                   type="button"
@@ -212,6 +236,18 @@ function LoginContent() {
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              {errorMessage && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-[#A84B4B] font-actor">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-[#A84B4B]" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+              {fieldErrors.password && !errorMessage && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-[#A84B4B] font-actor">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-[#A84B4B]" />
+                  <span>{fieldErrors.password}</span>
+                </div>
+              )}
             </div>
 
             {/* Remember Me */}

@@ -1,7 +1,7 @@
 "use client";
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { getMeApi } from "@/services/auth";
-import { Loader2, User, MapPin, Package, LogOut } from "lucide-react";
+import { Loader2, User, MapPin, Package, LogOut, ChevronRight, ChevronLeft, Shield } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProfileTab from "./components/ProfileTab";
 import AddressTab from "./components/AddressTab";
@@ -17,6 +17,10 @@ function AccountPageContent() {
   const [activeTab, setActiveTab] = useState("profile");
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(true);
+  const tabsRef = useRef(null);
+
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -30,6 +34,37 @@ function AccountPageContent() {
   useEffect(() => {
     fetchUser();
   }, []);
+
+  const checkScroll = () => {
+    if (!tabsRef.current) return;
+    const { scrollLeft, scrollWidth, clientWidth } = tabsRef.current;
+    setCanScrollLeft(scrollLeft > 10);
+    setCanScrollRight(scrollLeft < scrollWidth - clientWidth - 10);
+  };
+
+  useEffect(() => {
+    checkScroll();
+    window.addEventListener("resize", checkScroll);
+    return () => window.removeEventListener("resize", checkScroll);
+  }, [user]);
+
+  // Scroll active tab into view on mobile
+  useEffect(() => {
+    if (tabsRef.current) {
+      const activeEl = tabsRef.current.querySelector('[data-active="true"]');
+      if (activeEl) {
+        activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      }
+    }
+    setTimeout(checkScroll, 350);
+  }, [activeTab]);
+
+  const scrollTabs = (direction) => {
+    if (!tabsRef.current) return;
+    const offset = direction === "left" ? -180 : 180;
+    tabsRef.current.scrollBy({ left: offset, behavior: "smooth" });
+    setTimeout(checkScroll, 300);
+  };
 
   const fetchUser = async () => {
     try {
@@ -82,59 +117,100 @@ function AccountPageContent() {
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 md:gap-10">
 
-          {/* Sidebar */}
-          <div className="md:col-span-3 flex md:flex-col gap-2 overflow-x-auto pb-4 md:pb-0 scroll-smooth snap-x [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-            <button
-              onClick={() => setActiveTab("profile")}
-              className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start ${activeTab === "profile"
-                ? "bg-[#2C332E] text-white shadow-lg"
-                : "text-[#5A635B] hover:bg-white hover:shadow-sm"
-                }`}
-            >
-              <User size={20} className="shrink-0" />
-              <span className="whitespace-nowrap">Profile Details</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("addresses")}
-              className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start ${activeTab === "addresses"
-                ? "bg-[#2C332E] text-white shadow-lg"
-                : "text-[#5A635B] hover:bg-white hover:shadow-sm"
-                }`}
-            >
-              <MapPin size={20} className="shrink-0" />
-              <span className="whitespace-nowrap">Saved Addresses</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("orders")}
-              className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start ${activeTab === "orders"
-                ? "bg-[#2C332E] text-white shadow-lg"
-                : "text-[#5A635B] hover:bg-white hover:shadow-sm"
-                }`}
-            >
-              <Package size={20} className="shrink-0" />
-              <span className="whitespace-nowrap">Order History</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("security")}
-              className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start ${activeTab === "security"
-                ? "bg-[#2C332E] text-white shadow-lg"
-                : "text-[#5A635B] hover:bg-white hover:shadow-sm"
-                }`}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-shield shrink-0"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
-              <span className="whitespace-nowrap">Security</span>
-            </button>
+          {/* Sidebar / Scrollable Tabs */}
+          <div className="relative md:col-span-3">
+            {/* Mobile Scroll Left Arrow */}
+            {canScrollLeft && (
+              <div className="md:hidden absolute left-0 top-0 bottom-4 flex items-center pl-0.5 z-20">
+                <div className="absolute left-0 top-0 bottom-4 w-10 bg-gradient-to-r from-[#F5F4F0] via-[#F5F4F0]/80 to-transparent pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => scrollTabs("left")}
+                  className="relative z-10 w-7 h-7 rounded-full bg-[#2C332E] text-white shadow-md flex items-center justify-center transition-all active:scale-90 hover:bg-black"
+                  aria-label="Scroll tabs left"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+              </div>
+            )}
 
-            <div className="md:pt-6 md:mt-6 md:border-t border-[#E6E4DD] shrink-0">
+            {/* Scrollable Tabs */}
+            <div
+              ref={tabsRef}
+              onScroll={checkScroll}
+              className="flex md:flex-col gap-2 overflow-x-auto pb-4 md:pb-0 scroll-smooth snap-x [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] px-1"
+            >
               <button
-                type="button"
-                onClick={() => setIsLogoutModalOpen(true)}
-                className="shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left text-rose-500 hover:bg-rose-50 snap-start cursor-pointer"
+                data-active={activeTab === "profile"}
+                onClick={() => setActiveTab("profile")}
+                className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start cursor-pointer ${activeTab === "profile"
+                  ? "bg-[#2C332E] text-white shadow-lg"
+                  : "text-[#5A635B] hover:bg-white hover:shadow-sm"
+                  }`}
               >
-                <LogOut size={20} className="shrink-0" />
-                <span className="whitespace-nowrap">Sign Out</span>
+                <User size={20} className="shrink-0" />
+                <span className="whitespace-nowrap">Profile Details</span>
               </button>
+              <button
+                data-active={activeTab === "addresses"}
+                onClick={() => setActiveTab("addresses")}
+                className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start cursor-pointer ${activeTab === "addresses"
+                  ? "bg-[#2C332E] text-white shadow-lg"
+                  : "text-[#5A635B] hover:bg-white hover:shadow-sm"
+                  }`}
+              >
+                <MapPin size={20} className="shrink-0" />
+                <span className="whitespace-nowrap">Saved Addresses</span>
+              </button>
+              <button
+                data-active={activeTab === "orders"}
+                onClick={() => setActiveTab("orders")}
+                className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start cursor-pointer ${activeTab === "orders"
+                  ? "bg-[#2C332E] text-white shadow-lg"
+                  : "text-[#5A635B] hover:bg-white hover:shadow-sm"
+                  }`}
+              >
+                <Package size={20} className="shrink-0" />
+                <span className="whitespace-nowrap">Order History</span>
+              </button>
+              <button
+                data-active={activeTab === "security"}
+                onClick={() => setActiveTab("security")}
+                className={`shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left snap-start cursor-pointer ${activeTab === "security"
+                  ? "bg-[#2C332E] text-white shadow-lg"
+                  : "text-[#5A635B] hover:bg-white hover:shadow-sm"
+                  }`}
+              >
+                <Shield size={20} className="shrink-0" />
+                <span className="whitespace-nowrap">Security</span>
+              </button>
+
+              <div className="md:pt-6 md:mt-6 md:border-t border-[#E6E4DD] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsLogoutModalOpen(true)}
+                  className="shrink-0 md:w-full flex items-center gap-3 px-5 py-3 md:py-4 rounded-2xl transition-all font-bold text-left text-rose-500 hover:bg-rose-50 snap-start cursor-pointer"
+                >
+                  <LogOut size={20} className="shrink-0" />
+                  <span className="whitespace-nowrap">Sign Out</span>
+                </button>
+              </div>
             </div>
+
+            {/* Mobile Scroll Right Arrow */}
+            {canScrollRight && (
+              <div className="md:hidden absolute right-0 top-0 bottom-4 flex items-center pr-0.5 z-20">
+                <div className="absolute right-0 top-0 bottom-4 w-12 bg-gradient-to-l from-[#F5F4F0] via-[#F5F4F0]/80 to-transparent pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => scrollTabs("right")}
+                  className="relative z-10 w-7 h-7 rounded-full bg-[#2C332E] text-white shadow-md flex items-center justify-center transition-all active:scale-90 hover:bg-black"
+                  aria-label="Scroll tabs right"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Main Content Area */}
