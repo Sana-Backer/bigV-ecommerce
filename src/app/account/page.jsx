@@ -70,9 +70,9 @@ function AccountPageContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F4F0] font-sans pb-20 ">
+    <div className="min-h-screen bg-[#F5F4F0] font-sans pb-20">
       <Navbar theme="light" />
-      <div className="max-w-[1400px] mx-auto px-6 lg:px-10 pt-18">
+      <div className="max-w-[1400px] mx-auto px-6 lg:px-10 pt-32 md:pt-36 lg:pt-40">
 
         {/* Page Header */}
         <div className="mb-8 md:mb-10">
