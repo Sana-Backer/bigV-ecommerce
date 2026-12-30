@@ -4,7 +4,8 @@ import { getAuthHeaders } from "./cartApi";
 
 // Fetch orders for admin
 export const getAdminOrdersApi = async (queryString = "") => {
-  return await commonAPI("GET", `${api}/admin/orders/${queryString}`, "");
+  const qs = queryString ? (queryString.startsWith("?") ? queryString : `?${queryString}`) : "";
+  return await commonAPI("GET", `${api}/admin/orders/${qs}`, "");
 };
 
 // Update order status
@@ -46,7 +47,8 @@ export const adminOrderRefundApi = refundAdminOrderApi;
 // Fetch customer orders (My Orders)
 export const getMyOrdersApi = async (queryString = "") => {
   const headers = await getAuthHeaders();
-  return await commonAPI("GET", `${api}/orders/${queryString}`, "", headers);
+  const qs = queryString ? (queryString.startsWith("?") ? queryString : `?${queryString}`) : "";
+  return await commonAPI("GET", `${api}/orders/${qs}`, "", headers);
 };
 
 // Fetch customer order details

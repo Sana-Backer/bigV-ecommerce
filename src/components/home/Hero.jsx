@@ -5,6 +5,7 @@ import Image from "next/image";
 import Navbar from "../Navbar";
 import { getActiveBannersApi } from "@/services/bannersApi";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 
 const Hero = () => {
   const [banners, setBanners] = useState([]);
@@ -18,6 +19,9 @@ const Hero = () => {
         if (res.status === 200) {
           const fetchedBanners = res.data.results || res.data.data || res.data;
           setBanners(Array.isArray(fetchedBanners) ? fetchedBanners.filter(b => b.placement === "home_hero") : []);
+          if (typeof window !== "undefined") {
+            setTimeout(() => ScrollTrigger.refresh(), 100);
+          }
         }
       } catch (err) {
         console.error("Failed to fetch banners", err);

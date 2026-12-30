@@ -90,6 +90,9 @@ const CategoryShowcase = () => {
           }
         }
         setCategoriesData(updatedCategories);
+        if (typeof window !== "undefined") {
+          setTimeout(() => ScrollTrigger.refresh(), 100);
+        }
       } catch (error) {
         console.error("Failed to fetch category products:", error);
       }

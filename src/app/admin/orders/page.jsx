@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import toast from "react-hot-toast";
 import {
   ShoppingBag,
@@ -35,99 +35,163 @@ import {
   cancelAdminOrderApi,
   refundAdminOrderApi
 } from "@/services/ordersApi";
+import { extractQueryFromPageUrl, getVisiblePageNumbers } from "@/services/productsApi";
 
 export default function OrderManagement() {
   const [activeTab, setActiveTab] = useState("All Orders");
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedDateRange, setSelectedDateRange] = useState("Last 30 Days");
   const [isDateDropdownOpen, setIsDateDropdownOpen] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Pagination
+  // Backend API Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 5;
+  const [pageSize, setPageSize] = useState(20);
+  const [totalCount, setTotalCount] = useState(0);
+  const [overallTotalCount, setOverallTotalCount] = useState(null);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const currentQueryRef = useRef("");
 
   const [orders, setOrders] = useState([]);
 
-  // Fetch real orders from API
-  useEffect(() => {
-    const fetchOrders = async () => {
-      setIsLoading(true);
-      try {
-        const response = await getAdminOrdersApi();
-        console.log(response);
-        if (response && response.status === 200) {
-          const fetchedOrders = (response.data?.data || response.data?.results || []).map(o => {
-            const d = new Date(o.created_at);
-            const name = o.customer_name || "Guest User";
-            const avatar = name.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase() || "GU";
-            const statusFormatted = o.status ? o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase() : "Pending";
-
-            return {
-              id: o.order_number,
-              realId: o.id,
-              customer: {
-                name: name,
-                email: o.customer_email || "N/A",
-                avatar: avatar,
-                phone: o.customer_phone || "N/A",
-                address: "View details for address"
-              },
-              products: [],
-              rawProductCount: o.item_count || 0,
-              payment: o.payment_status || "PENDING",
-              status: statusFormatted,
-              fulfillment: o.fulfillment_status ? o.fulfillment_status.charAt(0).toUpperCase() + o.fulfillment_status.slice(1).toLowerCase() : "Unfulfilled",
-              date: d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-              time: d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true }),
-              total: parseFloat(o.total_amount) || 0,
-              paymentMethod: "N/A"
-            };
-          });
-          setOrders(fetchedOrders);
-
-
-        }
-      } catch (err) {
-        console.error("Failed to fetch admin orders:", err);
-      } finally {
-        setIsLoading(false);
+  const buildFilterQuery = useCallback((tab, search, dateRange) => {
+    const params = new URLSearchParams();
+    if (tab && tab !== "All Orders") {
+      params.append("status", tab.toLowerCase());
+    }
+    if (search && search.trim()) {
+      const term = search.trim();
+      if (term.includes("@")) {
+        params.append("customer", term);
+      } else {
+        params.append("search", term);
       }
-    };
-    fetchOrders();
+    }
+    if (dateRange && dateRange !== "All Time") {
+      const now = new Date();
+      if (dateRange === "Today") {
+        params.append("date_from", now.toISOString().slice(0, 10));
+      } else if (dateRange === "Last 7 Days") {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 7);
+        params.append("date_from", d.toISOString().slice(0, 10));
+      } else if (dateRange === "Last 30 Days") {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 30);
+        params.append("date_from", d.toISOString().slice(0, 10));
+      }
+    }
+    return params.toString();
   }, []);
+
+  const fetchOrders = useCallback(async (queryOverride = null) => {
+    setIsLoading(true);
+    try {
+      const query = queryOverride !== null ? queryOverride : currentQueryRef.current;
+      currentQueryRef.current = query;
+
+      const response = await getAdminOrdersApi(query);
+      if (response && response.status === 200) {
+        const rawOrders = response.data?.data || response.data?.results || [];
+        const count = typeof response.data?.count === "number" ? response.data.count : rawOrders.length;
+        const nextUrl = response.data?.next || null;
+        const prevUrl = response.data?.previous || null;
+        const pageFromQuery = Number(new URLSearchParams(query).get("page")) || 1;
+
+        setCurrentPage(pageFromQuery);
+        if (nextUrl && rawOrders.length > 0) {
+          setPageSize(rawOrders.length);
+        }
+        setTotalCount(count);
+        setNextPageUrl(nextUrl);
+        setPrevPageUrl(prevUrl);
+        if (!query || (!query.includes("status=") && !query.includes("search=") && !query.includes("customer=") && !query.includes("date_from="))) {
+          setOverallTotalCount(count);
+        }
+
+        const fetchedOrders = rawOrders.map(o => {
+          const d = new Date(o.created_at);
+          const name = o.customer_name || "Guest User";
+          const avatar = name.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase() || "GU";
+          const statusFormatted = o.status ? o.status.charAt(0).toUpperCase() + o.status.slice(1).toLowerCase() : "Pending";
+
+          return {
+            id: o.order_number,
+            realId: o.id,
+            customer: {
+              name: name,
+              email: o.customer_email || "N/A",
+              avatar: avatar,
+              phone: o.customer_phone || "N/A",
+              address: "View details for address"
+            },
+            products: [],
+            rawProductCount: o.item_count || 0,
+            payment: o.payment_status || "PENDING",
+            status: statusFormatted,
+            fulfillment: o.fulfillment_status ? o.fulfillment_status.charAt(0).toUpperCase() + o.fulfillment_status.slice(1).toLowerCase() : "Unfulfilled",
+            date: d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+            time: d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true }),
+            total: parseFloat(o.total_amount) || 0,
+            paymentMethod: "N/A"
+          };
+        });
+        setOrders(fetchedOrders);
+      } else {
+        setOrders([]);
+        setTotalCount(0);
+        setNextPageUrl(null);
+        setPrevPageUrl(null);
+      }
+    } catch (err) {
+      console.error("Failed to fetch admin orders:", err);
+      setOrders([]);
+      setTotalCount(0);
+      setNextPageUrl(null);
+      setPrevPageUrl(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    const query = buildFilterQuery(activeTab, debouncedSearch, selectedDateRange);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchOrders(query);
+  }, [activeTab, debouncedSearch, selectedDateRange, buildFilterQuery, fetchOrders]);
 
   // Filters
   const dateRanges = ["Today", "Last 7 Days", "Last 30 Days", "All Time"];
 
-  const filteredOrders = orders.filter(order => {
-    // Search
-    const matchesSearch =
-      order.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer.email.toLowerCase().includes(searchTerm.toLowerCase());
+  // Filtering & pagination are handled directly by the backend API
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const startEntry = totalCount === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endEntry = Math.min(totalCount, (currentPage - 1) * pageSize + orders.length);
+  const currentOrders = orders;
 
-    // Tabs
-    const matchesTab =
-      activeTab === "All Orders" ||
-      order.status.toLowerCase() === activeTab.toLowerCase();
-
-    return matchesSearch && matchesTab;
-  });
-
-  // Pagination Logic
-  const totalEntries = filteredOrders.length;
-  const totalPages = Math.ceil(totalEntries / itemsPerPage);
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentOrders = filteredOrders.slice(indexOfFirstItem, indexOfLastItem);
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || isLoading) return;
+    fetchOrders(extractQueryFromPageUrl(pageUrl));
+  };
 
   const handlePageChange = (pageNumber) => {
-    if (pageNumber >= 1 && pageNumber <= totalPages) {
-      setCurrentPage(pageNumber);
+    if (isLoading || pageNumber === currentPage || pageNumber < 1 || pageNumber > totalPages) return;
+    const params = new URLSearchParams(buildFilterQuery(activeTab, debouncedSearch, selectedDateRange));
+    if (pageNumber > 1) {
+      params.set("page", String(pageNumber));
     }
+    fetchOrders(params.toString());
   };
 
   // Change Status Handler
@@ -382,7 +446,7 @@ export default function OrderManagement() {
     .reduce((sum, o) => sum + o.total, 0);
 
   const totalProducts = orders.reduce((sum, o) => sum + (o.rawProductCount || o.products.length || 0), 0);
-  const totalOrders = orders.length;
+  const totalOrders = overallTotalCount ?? totalCount;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 pb-8 px-2 text-slate-800">
@@ -445,10 +509,7 @@ export default function OrderManagement() {
           {["All Orders", "Pending", "Processing", "Shipped"].map((tab) => (
             <button
               key={tab}
-              onClick={() => {
-                setActiveTab(tab);
-                setCurrentPage(1);
-              }}
+              onClick={() => setActiveTab(tab)}
               className={`relative pb-3 text-sm font-bold transition-all px-2 cursor-pointer ${activeTab === tab
                   ? "text-[#2C3B5E]"
                   : "text-slate-400 hover:text-slate-600"
@@ -557,17 +618,14 @@ export default function OrderManagement() {
             </div>
             <input
               type="search"
-              placeholder="Search orders by ID, customer name or email..."
+              placeholder="Search orders by ID or customer email..."
               value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
+              onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition-all focus:border-[#2C3B5E] focus:bg-white focus:ring-1 focus:ring-[#2C3B5E] font-medium"
             />
           </div>
           <span className="text-xs text-slate-400 font-bold">
-            Showing {indexOfFirstItem + 1} to {Math.min(indexOfLastItem, totalEntries)} of {totalEntries} entries
+            Showing {startEntry} to {endEntry} of {totalCount} entries
           </span>
         </div>
 
@@ -690,40 +748,52 @@ export default function OrderManagement() {
         </div>
 
         {/* Pagination Footer */}
-        {totalPages > 1 && (
-          <div className="p-5 border-t border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4.5 border-t border-slate-100 text-xs font-bold text-slate-500">
+          <span>Showing {startEntry} to {endEntry} of {totalCount} entries</span>
+          <div className="flex items-center gap-1.5">
             <button
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={currentPage === 1}
-              className="flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              type="button"
+              onClick={() => handleApiPageLink(prevPageUrl)}
+              disabled={!prevPageUrl || isLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Previous page"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span>Prev</span>
             </button>
-            <div className="flex items-center gap-1">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+
+            {getVisiblePageNumbers(currentPage, totalPages).map((item) =>
+              typeof item === "string" ? (
+                <span key={item} className="px-1 text-slate-400 select-none">
+                  ...
+                </span>
+              ) : (
                 <button
-                  key={page}
-                  onClick={() => handlePageChange(page)}
-                  className={`w-7.5 h-7.5 rounded-lg text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${currentPage === page
-                      ? "bg-[#2C3B5E] text-white shadow-md shadow-[#2C3B5E]/20"
-                      : "text-slate-500 hover:bg-slate-100"
-                    }`}
+                  key={item}
+                  type="button"
+                  onClick={() => handlePageChange(item)}
+                  disabled={isLoading}
+                  className={`w-7.5 h-7.5 rounded-lg text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                    currentPage === item
+                      ? "bg-[#2C3B5E] text-white shadow-sm shadow-[#2C3B5E]/20"
+                      : "border border-slate-200 hover:bg-slate-50 text-slate-600"
+                  }`}
                 >
-                  {page}
+                  {item}
                 </button>
-              ))}
-            </div>
+              )
+            )}
+
             <button
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              className="flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              type="button"
+              onClick={() => handleApiPageLink(nextPageUrl)}
+              disabled={!nextPageUrl || isLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Next page"
             >
-              <span>Next</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Order Details Modal */}

@@ -2,12 +2,16 @@
 
 import React, { useState, useEffect } from "react";
 import { getMyOrdersApi, getMyOrderDetailApi, cancelMyOrderApi, getMyOrderTrackingApi } from "@/services/ordersApi";
-import { Loader2, Package, ChevronRight, X, Calendar, CheckCircle2, Clock, AlertCircle } from "lucide-react";
+import { extractQueryFromPageUrl } from "@/services/productsApi";
+import { Loader2, Package, ChevronLeft, ChevronRight, X, Calendar, CheckCircle2, Clock, AlertCircle } from "lucide-react";
 import Link from "next/link";
 
 export default function OrdersTab() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const [totalCount, setTotalCount] = useState(0);
   
   // Modal state
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -23,12 +27,16 @@ export default function OrdersTab() {
     fetchOrders();
   }, []);
 
-  const fetchOrders = async () => {
+  const fetchOrders = async (queryString = "") => {
     setLoading(true);
     try {
-      const res = await getMyOrdersApi();
+      const res = await getMyOrdersApi(queryString);
       if (res && res.status === 200) {
-        const fetchedOrders = (res.data?.data || res.data?.results || []).map(o => {
+        const rawOrders = res.data?.data || res.data?.results || [];
+        setNextPageUrl(res.data?.next || null);
+        setPrevPageUrl(res.data?.previous || null);
+        setTotalCount(typeof res.data?.count === "number" ? res.data.count : rawOrders.length);
+        const fetchedOrders = rawOrders.map(o => {
           const d = new Date(o.created_at);
           return {
             id: o.order_number,
@@ -48,6 +56,11 @@ export default function OrdersTab() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || loading) return;
+    fetchOrders(extractQueryFromPageUrl(pageUrl));
   };
 
   const handleViewOrder = async (orderId) => {
@@ -259,6 +272,34 @@ export default function OrdersTab() {
               </div>
             </div>
           ))}
+
+          {(prevPageUrl || nextPageUrl) && (
+            <div className="pt-4 flex items-center justify-between border-t border-slate-100">
+              <span className="text-xs font-semibold text-slate-500">
+                Total {totalCount} orders
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleApiPageLink(prevPageUrl)}
+                  disabled={!prevPageUrl || loading}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-[#2C332E] hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApiPageLink(nextPageUrl)}
+                  disabled={!nextPageUrl || loading}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-[#2C332E] hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

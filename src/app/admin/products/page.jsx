@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Plus,
   Search,
@@ -19,20 +19,31 @@ import {
   CheckCircle2,
   AlertTriangle,
   Loader2,
-  Info
+  Info,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
 import Link from "next/link";
 import toast from "react-hot-toast";
-import { addProductApi, getProductsApi, getProductDetailApi, updateProductApi, addProductImageApi, addProductVariantApi, updateProductVariantApi, getProductVariantsApi, deleteProductVariantApi, deleteProductImageApi, deleteProductApi, importCatalogApi } from "@/services/productsApi";
+import { addProductApi, getProductsApi, getProductDetailApi, updateProductApi, addProductImageApi, addProductVariantApi, updateProductVariantApi, getProductVariantsApi, deleteProductVariantApi, deleteProductImageApi, deleteProductApi, importCatalogApi, extractQueryFromPageUrl } from "@/services/productsApi";
 import { getCategoriesApi } from "@/services/categoryApi";
 import ManageVariantsSection from "@/components/ManageVariantsSection";
 
 export default function AdminProducts() {
   const [viewMode, setViewMode] = useState("list"); // "list" | "add" | "edit"
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
 
   const [productList, setProductList] = useState([]);
+  const [totalProductsCount, setTotalProductsCount] = useState(0);
+  const [overallTotalCount, setOverallTotalCount] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const currentQueryRef = useRef("");
+  const categoriesRef = useRef([]);
   const [categoriesList, setCategoriesList] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
@@ -69,7 +80,7 @@ export default function AdminProducts() {
     isFeatured: false,
     about_title: "",
     about_heading: "",
-    recommended_for: "",  
+    recommended_for: "",
     good_to_know: "",
     ingredients_title: "",
     ingredients: "",
@@ -119,13 +130,66 @@ export default function AdminProducts() {
     }
   };
 
-  const fetchProducts = async () => {
+  useEffect(() => {
+    categoriesRef.current = categoriesList;
+  }, [categoriesList]);
+
+  const buildFilterQuery = useCallback((search, category) => {
+    const params = new URLSearchParams();
+    if (search && search.trim()) {
+      params.append("search", search.trim());
+    }
+    if (category && category !== "All") {
+      const matchedCat = categoriesRef.current.find(
+        (c) => c.name.toLowerCase() === category.toLowerCase()
+      );
+      params.append("category", matchedCat?.slug || category.replace(/\s+/g, "-"));
+    }
+    return params.toString();
+  }, []);
+
+  const fetchProducts = useCallback(async (queryOverride = null) => {
     setIsLoading(true);
     try {
-      const response = await getProductsApi();
+      const query = queryOverride !== null ? queryOverride : currentQueryRef.current;
+      currentQueryRef.current = query;
+
+      let activeQuery = query;
+      let response = await getProductsApi(activeQuery);
+
+      // If deleting the last item on a later page leaves it empty, follow backend's previous link
+      if (
+        response &&
+        response.status === 200 &&
+        response.data?.status === "success" &&
+        (response.data.data || []).length === 0 &&
+        response.data.previous
+      ) {
+        activeQuery = extractQueryFromPageUrl(response.data.previous);
+        currentQueryRef.current = activeQuery;
+        response = await getProductsApi(activeQuery);
+      }
+
       if (response && response.status === 200 && response.data?.status === "success") {
-        if (response.data.data.length > 0) {
-          const firstProductId = response.data.data[0].id;
+        const rawProducts = response.data.data || [];
+        const count = typeof response.data.count === "number" ? response.data.count : rawProducts.length;
+        const nextUrl = response.data.next || null;
+        const prevUrl = response.data.previous || null;
+
+        const pageFromQuery = Number(new URLSearchParams(activeQuery).get("page")) || 1;
+        setCurrentPage(pageFromQuery);
+        if (nextUrl && rawProducts.length > 0) {
+          setPageSize(rawProducts.length);
+        }
+        setTotalProductsCount(count);
+        setNextPageUrl(nextUrl);
+        setPrevPageUrl(prevUrl);
+        if (!activeQuery || (!activeQuery.includes("search=") && !activeQuery.includes("category="))) {
+          setOverallTotalCount(count);
+        }
+
+        if (rawProducts.length > 0) {
+          const firstProductId = rawProducts[0].id;
           try {
             const variantsRes = await getProductVariantsApi(firstProductId);
             if (variantsRes && variantsRes.status === 200) {
@@ -140,14 +204,15 @@ export default function AdminProducts() {
           }
         }
 
-        const mapped = response.data.data.map(product => {
-          // If variants exist, calculate stock and status dynamically
-          let stock = 0;
-          if (product.variants && product.variants.length > 0) {
+        const mapped = rawProducts.map(product => {
+          // Use backend stock_quantity (or variant sum if variants array is present); never fabricate a hardcoded fallback
+          let stock = null;
+          if (typeof product.stock_quantity === "number") {
+            stock = product.stock_quantity;
+          } else if (product.variants && product.variants.length > 0) {
             stock = product.variants.reduce((acc, curr) => acc + (curr.stock_quantity || 0), 0);
-          } else {
-            stock = product.in_stock ? 50 : 0;
           }
+          const isInStock = stock !== null ? stock > 0 : Boolean(product.in_stock);
           return {
             id: product.id,
             name: product.name,
@@ -155,8 +220,8 @@ export default function AdminProducts() {
             image: product.primary_image || null,
             category: product.category ? product.category.name : "",
             stock: stock,
-            status: stock > 0 ? "In Stock" : "Out of Stock",
-            statusClass: stock > 0 ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600",
+            status: isInStock ? "In Stock" : "Out of Stock",
+            statusClass: isInStock ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600",
             isActive: product.is_active,
             sku: product.sku
           };
@@ -164,20 +229,68 @@ export default function AdminProducts() {
         setProductList(mapped);
       } else {
         setProductList([]);
+        setTotalProductsCount(0);
+        setNextPageUrl(null);
+        setPrevPageUrl(null);
       }
     } catch (error) {
       console.error("Failed to fetch products:", error);
       setProductList([]);
+      setTotalProductsCount(0);
+      setNextPageUrl(null);
+      setPrevPageUrl(null);
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || isLoading) return;
+    fetchProducts(extractQueryFromPageUrl(pageUrl));
+  };
+
+  const totalPages = Math.max(1, Math.ceil(totalProductsCount / pageSize));
+
+  const getVisiblePageNumbers = () => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) pages.push("left-ellipsis");
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push("right-ellipsis");
+    pages.push(totalPages);
+    return pages;
+  };
+
+  const handleGoToPage = (page) => {
+    if (isLoading || page === currentPage || page < 1 || page > totalPages) return;
+    const params = new URLSearchParams(buildFilterQuery(debouncedSearch, selectedCategory));
+    if (page > 1) {
+      params.set("page", String(page));
+    }
+    fetchProducts(params.toString());
   };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchCategories();
-    fetchProducts();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    const query = buildFilterQuery(debouncedSearch, selectedCategory);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchProducts(query);
+  }, [debouncedSearch, selectedCategory, buildFilterQuery, fetchProducts]);
 
   // Bulk Import Handlers
   const handleFileChange = (e) => {
@@ -685,13 +798,8 @@ export default function AdminProducts() {
     }
   };
 
-  // Filter products based on search term and category
-  const filteredProducts = productList.filter((prod) => {
-    const matchesSearch = prod.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      prod.category.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = selectedCategory === "All" || prod.category.toLowerCase() === selectedCategory.toLowerCase();
-    return matchesSearch && matchesCategory;
-  });
+  // Filtering and pagination are handled directly by the backend API
+  const filteredProducts = productList;
 
   const categories = ["All", ...categoriesList.map(c => c.name.toLowerCase())];
 
@@ -739,7 +847,7 @@ export default function AdminProducts() {
                 />
               </button>
             </div>
-            
+
             <button
               type="button"
               onClick={resetForm}
@@ -830,7 +938,7 @@ export default function AdminProducts() {
                 </button>
               </div>
             </div>
-                {/* Price  */}
+            {/* Price  */}
             <div className="bg-white rounded-3xl border border-slate-100 p-6 shadow-xs space-y-4">
               <div className="flex justify-between items-center border-b border-slate-50 pb-2">
                 <h2 className="text-lg font-bold text-slate-800">
@@ -1038,7 +1146,7 @@ export default function AdminProducts() {
               </div>
             </div>
 
-        
+
 
           </div>
 
@@ -1173,7 +1281,7 @@ export default function AdminProducts() {
           </div>
           <div>
             <span className="text-[11px] font-bold text-slate-400 tracking-wider uppercase block">Total Products</span>
-            <span className="text-2xl font-extrabold text-slate-800">{productList.length}</span>
+            <span className="text-2xl font-extrabold text-slate-800">{overallTotalCount ?? totalProductsCount}</span>
           </div>
         </div>
         <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-xs flex items-center gap-4">
@@ -1251,8 +1359,8 @@ export default function AdminProducts() {
             <tbody className="text-sm font-semibold text-slate-700 divide-y divide-slate-50">
               {filteredProducts.length > 0 ? (
                 filteredProducts.map((product) => (
-                  <tr 
-                    key={product.id} 
+                  <tr
+                    key={product.id}
                     className="hover:bg-slate-50/50 transition-colors cursor-pointer"
                     onClick={() => showProductDetails(product.id)}
                   >
@@ -1298,7 +1406,9 @@ export default function AdminProducts() {
 
                     {/* Quantity in stock */}
                     <td className="py-4.5 px-6">
-                      <span className="text-slate-600 font-bold">{product.stock} units</span>
+                      <span className="text-slate-600 font-bold">
+                        {product.stock !== null ? `${product.stock} units` : "—"}
+                      </span>
                     </td>
 
                     {/* Action buttons */}
@@ -1355,14 +1465,49 @@ export default function AdminProducts() {
         </div>
 
         {/* Table Footer / Pagination */}
-        <div className="flex items-center justify-between px-6 py-4.5 border-t border-slate-50 text-xs font-bold text-slate-500">
-          <span>Showing {filteredProducts.length} of {productList.length} products</span>
-          <div className="flex items-center gap-2">
-            <button className="p-1 rounded-md border border-slate-200 hover:bg-slate-50 text-slate-400 disabled:opacity-50 cursor-pointer" disabled>
-              &lt;
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4.5 border-t border-slate-50 text-xs font-bold text-slate-500">
+          <span>Showing {filteredProducts.length} of {totalProductsCount} products</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleApiPageLink(prevPageUrl)}
+              disabled={!prevPageUrl || isLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Previous page"
+            >
+              <ChevronLeft className="w-4 h-4" />
             </button>
-            <button className="p-1 rounded-md border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer" disabled>
-              &gt;
+
+            {getVisiblePageNumbers().map((item) =>
+              typeof item === "string" ? (
+                <span key={item} className="px-1 text-slate-400 select-none">
+                  ...
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => handleGoToPage(item)}
+                  disabled={isLoading}
+                  className={`w-7.5 h-7.5 rounded-lg text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
+                    currentPage === item
+                      ? "bg-[#2C3B5E] text-white shadow-sm shadow-[#2C3B5E]/20"
+                      : "border border-slate-200 hover:bg-slate-50 text-slate-600"
+                  }`}
+                >
+                  {item}
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleApiPageLink(nextPageUrl)}
+              disabled={!nextPageUrl || isLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Next page"
+            >
+              <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -1568,7 +1713,7 @@ export default function AdminProducts() {
       {isImportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-300">
           <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-300 flex flex-col max-h-[92vh]">
-            
+
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50 shrink-0">
               <div className="flex items-center gap-3">
@@ -1591,7 +1736,7 @@ export default function AdminProducts() {
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-5 flex-1 text-slate-700">
-              
+
               {/* Instructions Guide */}
               <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 text-xs space-y-2">
                 <div className="flex items-center gap-2 font-bold text-[#2C3B5E]">
@@ -1627,7 +1772,7 @@ export default function AdminProducts() {
               {/* File Dropzone / Picker */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-slate-700 block">Select Spreadsheet (.xlsx)</label>
-                
+
                 <input
                   ref={importFileInputRef}
                   type="file"
@@ -1715,7 +1860,7 @@ export default function AdminProducts() {
                         <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                         <span>{importResult.dry_run ? "Dry Run Completed Successfully (No Database Changes Made)" : "Catalog Imported Successfully!"}</span>
                       </div>
-                      
+
                       {/* Summary Metrics Grid */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                         <div className="bg-white p-2.5 rounded-xl border border-emerald-100 text-center">
@@ -1750,7 +1895,7 @@ export default function AdminProducts() {
                         <AlertTriangle className="w-5 h-5 text-rose-600" />
                         <span>Import Failed: Validation Issues Detected</span>
                       </div>
-                      
+
                       {importResult.errors && importResult.errors.length > 0 && (
                         <div className="max-h-48 overflow-y-auto space-y-1.5 p-2 bg-white rounded-xl border border-rose-200">
                           {importResult.errors.map((err, idx) => (

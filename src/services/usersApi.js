@@ -8,15 +8,20 @@ import { commonAPI } from "./commonAPI";
  * @param {boolean} isActive - Filter by active state
  * @returns {Promise<any>} Response from backend
  */
-export const getUsersApi = async (role = "", search = "", isActive = null) => {
-  let url = `${api}/admin/users/?`;
-  const params = [];
-  if (role) params.push(`role=${encodeURIComponent(role)}`);
-  if (search) params.push(`search=${encodeURIComponent(search)}`);
-  if (isActive !== null) params.push(`is_active=${isActive}`);
+export const getUsersApi = async (role = "", search = "", isActive = null, page = null, pageSize = null) => {
+  const params = new URLSearchParams();
+  if (role) params.append("role", role);
+  if (search) params.append("search", search);
+  if (isActive !== null) params.append("is_active", String(isActive));
+  if (page) params.append("page", String(page));
+  if (pageSize) params.append("page_size", String(pageSize));
 
-  url += params.join("&");
-  return await commonAPI("GET", url, {});
+  const qs = params.toString();
+  return await commonAPI("GET", `${api}/admin/users/${qs ? `?${qs}` : ""}`, {});
+};
+
+export const getUsersByQueryApi = async (query = "") => {
+  return await commonAPI("GET", `${api}/admin/users/${query ? `?${query}` : ""}`, {});
 };
 
 /**

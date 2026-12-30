@@ -1,121 +1,157 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useGSAP } from "@gsap/react";
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 const PicksForYou = () => {
   const desktopSectionRef = useRef(null);
   const [activeMobileIndex, setActiveMobileIndex] = useState(0);
 
-  // Desktop GSAP Scroll Animation only
-  useEffect(() => {
-    // Only run GSAP on desktop (>= 768px)
-    if (typeof window === "undefined" || window.innerWidth < 768) return;
+  // Desktop GSAP Scroll Animation using official useGSAP hook and matchMedia
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
 
-    const ctx = gsap.context(() => {
-      const points = {
-        enter: { x: 980, y: 112, rotate: 18 },
-        right: { x: 610, y: 78, rotate: 14 },
-        center: { x: -10, y: -16, rotate: 0 },
-        left: { x: -610, y: 78, rotate: -14 },
-        exit: { x: -980, y: 112, rotate: -18 },
-      };
+      mm.add("(min-width: 768px)", () => {
+        const points = {
+          enter: { x: 980, y: 112, rotate: 18 },
+          right: { x: 610, y: 78, rotate: 14 },
+          center: { x: 0, y: 0, rotate: 0 },
+          left: { x: -610, y: 78, rotate: -14 },
+          exit: { x: -980, y: 112, rotate: -18 },
+        };
 
-      gsap.set(".desktop-pick-card", {
-        xPercent: -50,
-        yPercent: -50,
-        x: points.enter.x,
-        y: points.enter.y,
-        rotate: points.enter.rotate,
-        scale: 0.96,
-        opacity: 0,
-        transformOrigin: "50% 50%",
-      });
-
-      gsap.fromTo(
-        ".desktop-pick-title",
-        {
+        gsap.set(".desktop-pick-card", {
+          xPercent: -50,
+          yPercent: -50,
+          x: points.enter.x,
+          y: points.enter.y,
+          rotate: points.enter.rotate,
+          scale: 0.96,
           opacity: 0,
-          scale: 0.75,
-          y: 80,
-          filter: "blur(10px)",
-        },
-        {
-          opacity: 1,
-          scale: 1,
-          y: 0,
-          filter: "blur(0px)",
-          duration: 1.6,
-          ease: "power4.out",
+          transformOrigin: "50% 50%",
+        });
+
+        // Background title reveal
+        gsap.fromTo(
+          ".desktop-pick-title",
+          {
+            opacity: 0,
+            scale: 0.8,
+            y: 50,
+            filter: "blur(10px)",
+          },
+          {
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            filter: "blur(0px)",
+            duration: 1.4,
+            ease: "power3.out",
+            scrollTrigger: {
+              trigger: desktopSectionRef.current,
+              start: "top 75%",
+              toggleActions: "play none none reverse",
+            },
+          }
+        );
+
+        // Scrubbed Card Timeline across the section
+        const tl = gsap.timeline({
           scrollTrigger: {
             trigger: desktopSectionRef.current,
-            start: "top 70%",
-            toggleActions: "play none none reverse",
+            start: "top top",
+            end: "bottom bottom",
+            scrub: 1.2,
+            invalidateOnRefresh: true,
+            fastScrollEnd: true,
           },
-        }
-      );
+        });
 
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: desktopSectionRef.current,
-          start: "top top",
-          end: "bottom bottom",
-          scrub: 2.2,
-          invalidateOnRefresh: true,
-        },
+        tl.to({}, { duration: 0 }, 0)
+          .to(
+            ".card-1",
+            {
+              keyframes: [
+                { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
+                { ...points.center, opacity: 1, scale: 1, duration: 1.4, ease: "sine.inOut" },
+                { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
+                { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
+              ],
+              duration: 4.4,
+              ease: "none",
+            },
+            0
+          )
+          .to(
+            ".card-2",
+            {
+              keyframes: [
+                { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
+                { ...points.center, opacity: 1, scale: 1.01, duration: 1.4, ease: "sine.inOut" },
+                { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
+                { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
+              ],
+              duration: 4.4,
+              ease: "none",
+            },
+            1.4
+          )
+          .to(
+            ".card-3",
+            {
+              keyframes: [
+                { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
+                { ...points.center, opacity: 1, scale: 1.01, duration: 1.4, ease: "sine.inOut" },
+                { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
+                { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
+              ],
+              duration: 4.4,
+              ease: "none",
+            },
+            2.8
+          );
       });
 
-      tl.to({}, { duration: 0 }, 0)
-        .to(
-          ".card-1",
-          {
-            keyframes: [
-              { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
-              { ...points.center, opacity: 1, scale: 1, duration: 1.4, ease: "sine.inOut" },
-              { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
-              { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
-            ],
-            duration: 4.4,
-            ease: "none",
-          },
-          0
-        )
-        .to(
-          ".card-2",
-          {
-            keyframes: [
-              { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
-              { ...points.center, opacity: 1, scale: 1.01, duration: 1.4, ease: "sine.inOut" },
-              { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
-              { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
-            ],
-            duration: 4.4,
-            ease: "none",
-          },
-          1.4
-        )
-        .to(
-          ".card-3",
-          {
-            keyframes: [
-              { ...points.right, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.out" },
-              { ...points.center, opacity: 1, scale: 1.01, duration: 1.4, ease: "sine.inOut" },
-              { ...points.left, opacity: 1, scale: 0.98, duration: 1.0, ease: "sine.inOut" },
-              { ...points.exit, opacity: 0, scale: 0.94, duration: 1.0, ease: "sine.in" },
-            ],
-            duration: 4.4,
-            ease: "none",
-          },
-          2.8
-        );
-    }, desktopSectionRef);
+      // Synchronize ScrollTrigger after DOM hydration, image loading & font settling
+      const refreshTriggers = () => {
+        ScrollTrigger.refresh();
+      };
 
-    return () => ctx.revert();
-  }, []);
+      const rafId = requestAnimationFrame(refreshTriggers);
+      const timer1 = setTimeout(refreshTriggers, 200);
+      const timer2 = setTimeout(refreshTriggers, 600);
+      const timer3 = setTimeout(refreshTriggers, 1500);
+
+      if (typeof document !== "undefined" && document.fonts?.ready) {
+        document.fonts.ready.then(refreshTriggers).catch(() => {});
+      }
+
+      if (typeof window !== "undefined") {
+        if (document.readyState === "complete") {
+          refreshTriggers();
+        } else {
+          window.addEventListener("load", refreshTriggers, { once: true });
+        }
+      }
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        clearTimeout(timer1);
+        clearTimeout(timer2);
+        clearTimeout(timer3);
+        if (typeof window !== "undefined") {
+          window.removeEventListener("load", refreshTriggers);
+        }
+      };
+    },
+    { scope: desktopSectionRef }
+  );
 
   const handleMobileScroll = (e) => {
     const el = e.currentTarget;
@@ -202,18 +238,18 @@ const PicksForYou = () => {
         ref={desktopSectionRef}
         className="hidden md:block relative h-[600vh]"
       >
-        <div className="sticky top-0 flex h-screen min-h-[620px] items-center justify-center overflow-hidden">
-          {/* Background Typography */}
-          <div className="absolute inset-0 z-0 flex items-center justify-center overflow-hidden px-4">
+        <div className="sticky top-0 flex h-screen min-h-[580px] items-center justify-center overflow-hidden">
+          {/* Background Typography: responsive clamp so it fits cleanly on all viewports without clipping */}
+          <div className="absolute inset-0 z-0 flex items-center justify-center overflow-hidden px-4 pointer-events-none select-none">
             <h2
               className="
                 desktop-pick-title
                 max-w-full
                 text-center
-                md:text-[7.9rem] lg:text-[13rem]
+                text-[clamp(3.8rem,7.5vw,9rem)]
                 font-bold
                 uppercase
-                leading-[0.94]
+                leading-[0.92]
                 tracking-normal
                 text-[#2d3150]
               "
@@ -233,7 +269,9 @@ const PicksForYou = () => {
               top-1/2
               z-20
               aspect-[127/180]
-              md:w-[22rem] lg:w-[28rem]
+              w-[17rem] md:w-[19rem] lg:w-[22rem] xl:w-[25rem]
+              max-h-[56vh]
+              rounded-2xl
               overflow-hidden
               bg-white
               shadow-[0_24px_70px_rgba(45,49,80,0.16)]
@@ -244,8 +282,9 @@ const PicksForYou = () => {
               alt="Skincare cleanser pick"
               fill
               priority
-              sizes="448px"
+              sizes="(max-width: 1024px) 304px, 400px"
               className="object-cover"
+              onLoad={() => ScrollTrigger.refresh()}
             />
           </div>
 
@@ -259,7 +298,9 @@ const PicksForYou = () => {
               top-1/2
               z-30
               aspect-[127/180]
-              md:w-[22rem] lg:w-[28rem]
+              w-[17rem] md:w-[19rem] lg:w-[22rem] xl:w-[25rem]
+              max-h-[56vh]
+              rounded-2xl
               overflow-hidden
               bg-white
               shadow-[0_24px_70px_rgba(45,49,80,0.16)]
@@ -270,8 +311,9 @@ const PicksForYou = () => {
               alt="Foam cleanser pick"
               fill
               priority
-              sizes="448px"
+              sizes="(max-width: 1024px) 304px, 400px"
               className="object-cover"
+              onLoad={() => ScrollTrigger.refresh()}
             />
           </div>
 
@@ -285,7 +327,9 @@ const PicksForYou = () => {
               top-1/2
               z-10
               aspect-[127/180]
-              md:w-[22rem] lg:w-[28rem]
+              w-[17rem] md:w-[19rem] lg:w-[22rem] xl:w-[25rem]
+              max-h-[56vh]
+              rounded-2xl
               overflow-hidden
               bg-white
               shadow-[0_24px_70px_rgba(45,49,80,0.16)]
@@ -295,8 +339,9 @@ const PicksForYou = () => {
               src="/home/highlight3.png"
               alt="Sunscreen pick"
               fill
-              sizes="448px"
+              sizes="(max-width: 1024px) 304px, 400px"
               className="object-cover"
+              onLoad={() => ScrollTrigger.refresh()}
             />
           </div>
         </div>

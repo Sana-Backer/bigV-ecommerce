@@ -5,30 +5,41 @@ import { useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ProductGrid from "@/app/products/components/ProductGrid";
-import { searchProductsApi } from "@/services/productsApi";
+import { searchProductsApi, extractQueryFromPageUrl } from "@/services/productsApi";
 import { addToCartApi } from "@/services/cartApi";
 import { toast } from "react-hot-toast";
-import { Search, CheckCircle2, X } from "lucide-react";
+import { Search, CheckCircle2, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 function SearchResultsContent() {
   const searchParams = useSearchParams();
   const query = searchParams.get("q") || "";
-  
+
   const [isLoading, setIsLoading] = useState(false);
   const [products, setProducts] = useState([]);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [pageState, setPageState] = useState({ query, rawQuery: "" });
+  const activeRawQuery = pageState.query === query ? pageState.rawQuery : "";
 
   useEffect(() => {
     const fetchSearchResults = async () => {
       if (!query.trim()) {
         setProducts([]);
+        setNextPageUrl(null);
+        setPrevPageUrl(null);
+        setTotalCount(0);
         return;
       }
-      
+
       setIsLoading(true);
       try {
-        const res = await searchProductsApi(query);
+        const res = await searchProductsApi(query, activeRawQuery);
         if (res && res.status === 200) {
           const rawProducts = res.data?.data || res.data || [];
+          setNextPageUrl(res.data?.next || null);
+          setPrevPageUrl(res.data?.previous || null);
+          setTotalCount(typeof res.data?.count === "number" ? res.data.count : rawProducts.length);
           const formattedProducts = rawProducts.map(p => ({
             ...p,
             category: typeof p.category === 'object' ? p.category?.name?.toLowerCase() : p.category?.toLowerCase() || 'other',
@@ -37,17 +48,29 @@ function SearchResultsContent() {
           setProducts(formattedProducts);
         } else {
           setProducts([]);
+          setNextPageUrl(null);
+          setPrevPageUrl(null);
+          setTotalCount(0);
         }
       } catch (err) {
         console.error("Failed to fetch search results", err);
         setProducts([]);
+        setNextPageUrl(null);
+        setPrevPageUrl(null);
+        setTotalCount(0);
       } finally {
         setIsLoading(false);
       }
     };
-    
+
     fetchSearchResults();
-  }, [query]);
+  }, [query, activeRawQuery]);
+
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || isLoading) return;
+    setPageState({ query, rawQuery: extractQueryFromPageUrl(pageUrl) });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const handleAddToCart = async (product) => {
     if (!product) return;
@@ -81,9 +104,8 @@ function SearchResultsContent() {
 
         toast.custom((t) => (
           <div
-            className={`${
-              t.visible ? 'animate-enter' : 'animate-leave'
-            } max-w-sm w-full bg-[#2d3150] shadow-2xl rounded-xl pointer-events-auto flex ring-1 ring-black/10 overflow-hidden cursor-pointer`}
+            className={`${t.visible ? 'animate-enter' : 'animate-leave'
+              } max-w-sm w-full bg-[#2d3150] shadow-2xl rounded-xl pointer-events-auto flex ring-1 ring-black/10 overflow-hidden cursor-pointer`}
             onClick={() => {
               toast.dismiss(t.id);
               window.dispatchEvent(new Event("openCart"));
@@ -161,6 +183,33 @@ function SearchResultsContent() {
             isLoading={isLoading}
             onAddToCart={handleAddToCart}
           />
+          {(prevPageUrl || nextPageUrl) && (
+            <div className="mt-8 pt-6 border-t border-[#2d3150]/10 flex items-center justify-between gap-4">
+              <p className="text-xs md:text-sm font-medium text-[#5A635B]">
+                Total {totalCount} results
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleApiPageLink(prevPageUrl)}
+                  disabled={!prevPageUrl || isLoading}
+                  className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-[#2d3150]/20 bg-white text-xs font-semibold text-[#2d3150] hover:bg-[#2d3150] hover:text-white disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApiPageLink(nextPageUrl)}
+                  disabled={!nextPageUrl || isLoading}
+                  className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-[#2d3150]/20 bg-white text-xs font-semibold text-[#2d3150] hover:bg-[#2d3150] hover:text-white disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>
@@ -171,7 +220,7 @@ export default function SearchResultsPage() {
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#2d3150] selection:text-white bg-[#FCFAF7]">
       <Navbar theme="dark" />
-      
+
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-6 lg:px-10 py-12 md:py-24 mt-20">
         <Suspense fallback={<div className="flex justify-center items-center py-24 text-gray-500">Loading search results...</div>}>
           <SearchResultsContent />

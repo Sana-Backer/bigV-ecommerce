@@ -21,8 +21,34 @@ export const getProductsByCategoryApi = async (slug, query = "") => {
     return await commonAPI("GET", `${api}/products/by-category/${slug}/${query ? `?${query}` : ''}`, "");
 };
 
-export const searchProductsApi = async (searchQuery) => {
-    return await commonAPI("GET", `${api}/products/search/?search=${encodeURIComponent(searchQuery)}`, "");
+export const extractQueryFromPageUrl = (pageUrl) => {
+    if (!pageUrl) return "";
+    try {
+        const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+        const parsed = new URL(pageUrl, origin);
+        return parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
+    } catch {
+        return "";
+    }
+};
+
+export const getVisiblePageNumbers = (currentPage, totalPages) => {
+    if (totalPages <= 7) {
+        return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) pages.push("left-ellipsis");
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push("right-ellipsis");
+    pages.push(totalPages);
+    return pages;
+};
+
+export const searchProductsApi = async (searchQuery, rawQuery = "") => {
+    const query = rawQuery || `search=${encodeURIComponent(searchQuery)}`;
+    return await commonAPI("GET", `${api}/products/search/?${query}`, "");
 };
 
 export const getProductFilterOptionsApi = async (query = "") => {
@@ -77,4 +103,4 @@ export {
     bulkAdjustStockApi,
     exportStockApi,
     importStockApi,
-} from "./inventoryApi";
+} from "./inventoryApi";

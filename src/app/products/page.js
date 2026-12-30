@@ -8,12 +8,12 @@ import SidebarFilter from "./components/SidebarFilter";
 import ProductGrid from "./components/ProductGrid";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
-import { getProductsApi, getFeaturedProductsApi, getProductFilterOptionsApi } from "@/services/productsApi";
+import { getProductsApi, getFeaturedProductsApi, getProductFilterOptionsApi, extractQueryFromPageUrl } from "@/services/productsApi";
 import { getCategoriesApi } from "@/services/categoryApi";
 import { addToCartApi } from "@/services/cartApi";
 
 import { toast } from "react-hot-toast";
-import { CheckCircle2, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 function ProductsContent() {
   const [isLoading, setIsLoading] = useState(false);
@@ -22,7 +22,7 @@ function ProductsContent() {
 
   const searchParams = useSearchParams();
   const initialCategory = searchParams.get('category') || "";
-  
+
   // Filter States
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedBrand, setSelectedBrand] = useState("");
@@ -31,6 +31,13 @@ function ProductsContent() {
 
   const [brands, setBrands] = useState([]);
   const [sortOptions, setSortOptions] = useState([]);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const [totalCount, setTotalCount] = useState(0);
+
+  const filterKey = `${selectedCategory}|${selectedBrand}|${sortBy}`;
+  const [pageState, setPageState] = useState({ filterKey, query: null });
+  const activePageQuery = pageState.filterKey === filterKey ? pageState.query : null;
 
   // Fetch categories on mount
   useEffect(() => {
@@ -48,36 +55,45 @@ function ProductsContent() {
     fetchCategories();
   }, []);
 
-  // Fetch products and filters
+  // Fetch products and filters when filters or active API page change
   useEffect(() => {
-    const fetchData = async () => {
+    const fetchProductsPage = async () => {
       setIsLoading(true);
       try {
-        const queryParams = new URLSearchParams();
-        if (selectedCategory) queryParams.append('category', selectedCategory.replace(/ /g, '-'));
-        if (selectedBrand) queryParams.append('brand', selectedBrand);
-        if (sortBy) queryParams.append('ordering', sortBy);
+        const filterParams = new URLSearchParams();
+        if (selectedCategory) filterParams.append('category', selectedCategory.replace(/ /g, '-'));
+        if (selectedBrand) filterParams.append('brand', selectedBrand);
+        if (sortBy) filterParams.append('ordering', sortBy);
 
-        const queryStr = queryParams.toString();
+        const filterQueryStr = filterParams.toString();
+        const queryStr = activePageQuery !== null ? activePageQuery : filterQueryStr;
 
-        // 1. Fetch filter options
-        try {
-          const filterRes = await getProductFilterOptionsApi(queryStr);
-          if (filterRes.status === 200) {
-            const data = filterRes.data?.data || filterRes.data;
-            if (data.brands) setBrands(data.brands);
-            if (data.sort_options) setSortOptions(data.sort_options);
-            // Optionally update categoriesList if needed from filters, but keeping initial fetch is fine too.
+        // 1. Fetch filter options on filter load
+        if (activePageQuery === null) {
+          try {
+            const filterRes = await getProductFilterOptionsApi(filterQueryStr);
+            if (filterRes.status === 200) {
+              const data = filterRes.data?.data || filterRes.data;
+              if (data.brands) setBrands(data.brands);
+              if (data.sort_options) setSortOptions(data.sort_options);
+            }
+          } catch (err) {
+            console.error("Failed to fetch filters", err);
           }
-        } catch (err) {
-          console.error("Failed to fetch filters", err);
         }
 
-        // 2. Fetch products
+        // 2. Fetch products using API pagination
         let res = await getProductsApi(queryStr);
         if (res.status === 200) {
           const rawProducts = res.data?.data?.results || res.data?.data || [];
-          
+          const nextUrl = res.data?.next || null;
+          const prevUrl = res.data?.previous || null;
+          const count = typeof res.data?.count === "number" ? res.data.count : rawProducts.length;
+
+          setNextPageUrl(nextUrl);
+          setPrevPageUrl(prevUrl);
+          setTotalCount(count);
+
           const formattedProducts = rawProducts.map(p => ({
             ...p,
             category: typeof p.category === 'object' ? p.category?.name?.toLowerCase() : p.category?.toLowerCase() || 'other',
@@ -95,26 +111,32 @@ function ProductsContent() {
                   category: 'featured',
                   image: p.primary_image || p.image
                 }));
-                
+
                 if (selectedCategory) {
                   featFormatted = featFormatted.filter(p => p.category_name?.toLowerCase() === selectedCategory.toLowerCase() || (p.category && p.category.toLowerCase() === selectedCategory.toLowerCase()));
                 }
                 if (selectedBrand) {
                   featFormatted = featFormatted.filter(p => p.brand?.name === selectedBrand || p.brand === selectedBrand);
                 }
-                
+
+                setNextPageUrl(null);
+                setPrevPageUrl(null);
+                setTotalCount(featFormatted.length);
                 setProducts(featFormatted);
                 return;
               }
             } catch (featErr) {
-               console.error("Failed to fetch featured products", featErr);
+              console.error("Failed to fetch featured products", featErr);
             }
+            setNextPageUrl(null);
+            setPrevPageUrl(null);
+            setTotalCount(0);
             setProducts([]);
             return;
           }
 
-          // If no filters are applied, optionally fetch and prepend featured products
-          if (!selectedCategory && !selectedBrand && !sortBy) {
+          // If no filters are applied on page 1, optionally fetch and prepend featured products
+          if (!prevUrl && !selectedCategory && !selectedBrand && !sortBy) {
             try {
               const featRes = await getFeaturedProductsApi();
               if (featRes.status === 200) {
@@ -140,8 +162,15 @@ function ProductsContent() {
         setIsLoading(false);
       }
     };
-    fetchData();
-  }, [selectedCategory, selectedBrand, sortBy]);
+
+    fetchProductsPage();
+  }, [selectedCategory, selectedBrand, sortBy, activePageQuery]);
+
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || isLoading) return;
+    setPageState({ filterKey, query: extractQueryFromPageUrl(pageUrl) });
+    window.scrollTo({ top: 360, behavior: "smooth" });
+  };
 
   // Real Cart Add handler
   const handleAddToCart = async (product) => {
@@ -176,9 +205,8 @@ function ProductsContent() {
 
         toast.custom((t) => (
           <div
-            className={`${
-              t.visible ? 'animate-enter' : 'animate-leave'
-            } max-w-sm w-full bg-[#2d3150] shadow-2xl rounded-xl pointer-events-auto flex ring-1 ring-black/10 overflow-hidden cursor-pointer`}
+            className={`${t.visible ? 'animate-enter' : 'animate-leave'
+              } max-w-sm w-full bg-[#2d3150] shadow-2xl rounded-xl pointer-events-auto flex ring-1 ring-black/10 overflow-hidden cursor-pointer`}
             onClick={() => {
               toast.dismiss(t.id);
               window.dispatchEvent(new Event("openCart"));
@@ -225,7 +253,7 @@ function ProductsContent() {
       toast.error("Something went wrong while adding to cart");
     }
   };
-  
+
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#2d3150] selection:text-white">
       <Navbar />
@@ -258,6 +286,34 @@ function ProductsContent() {
           isLoading={isLoading}
           onAddToCart={handleAddToCart}
         />
+
+        {(prevPageUrl || nextPageUrl) && (
+          <div className="mt-8 pt-6 border-t border-[#2d3150]/10 flex items-center justify-between gap-4">
+            <p className="text-xs md:text-sm font-medium text-[#5A635B]">
+              Total {totalCount} products
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleApiPageLink(prevPageUrl)}
+                disabled={!prevPageUrl || isLoading}
+                className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-[#2d3150]/20 bg-white text-xs font-semibold text-[#2d3150] hover:bg-[#2d3150] hover:text-white disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Prev</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApiPageLink(nextPageUrl)}
+                disabled={!nextPageUrl || isLoading}
+                className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-[#2d3150]/20 bg-white text-xs font-semibold text-[#2d3150] hover:bg-[#2d3150] hover:text-white disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </ProductLayout>
 
       {/* Spacer to create a clean white gap before the footer (matches about-us layout) */}

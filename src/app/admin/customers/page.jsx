@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import toast from "react-hot-toast";
 import {
   Users,
@@ -23,10 +23,12 @@ import {
   MapPin,
   Clock
 } from "lucide-react";
-import { getUsersApi, updateUserApi } from "@/services/usersApi";
-
+import { getUsersApi, getUsersByQueryApi, updateUserApi } from "@/services/usersApi";
+import { extractQueryFromPageUrl } from "@/services/productsApi";
+ 
 export default function CustomersManagement() {
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editFormData, setEditFormData] = useState({
@@ -37,75 +39,148 @@ export default function CustomersManagement() {
     status: "Active"
   });
   const [isLoading, setIsLoading] = useState(false);
-  const [dbUsers, setDbUsers] = useState([]);
+  const [isTableLoading, setIsTableLoading] = useState(false);
 
-  // Pagination
+  // API Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 5;
+  const [pageSize, setPageSize] = useState(20);
+  const [totalCount, setTotalCount] = useState(0);
+  const [overallTotalCount, setOverallTotalCount] = useState(null);
+  const [activeCustomersCount, setActiveCustomersCount] = useState(null);
+  const [nextPageUrl, setNextPageUrl] = useState(null);
+  const [prevPageUrl, setPrevPageUrl] = useState(null);
+  const currentQueryRef = useRef("");
 
   const [customers, setCustomers] = useState([]);
 
-  // Fetch real users from backend
-  useEffect(() => {
-    const fetchUsers = async () => {
-      try {
-        const response = await getUsersApi();
-        if (response && response.status === 200 && response.data?.status === "success") {
-          const list = (response.data.data || []).map((u, index) => {
-            const initials = `${u.first_name?.[0] || ""}${u.last_name?.[0] || ""}`.toUpperCase() || u.email[0].toUpperCase();
-            
-            // Assign segment, orders, LTV logically based on user details
-            const orders = u.orders_count !== undefined ? u.orders_count : "-";
-            const ltv = u.ltv !== undefined ? u.ltv : "-";
-            const segment = u.segment || "-";
+  const fetchUsers = useCallback(async (queryOverride = null) => {
+    setIsTableLoading(true);
+    try {
+      const query = queryOverride !== null ? queryOverride : currentQueryRef.current;
+      currentQueryRef.current = query;
 
-            return {
-              id: u.id,
-              first_name: u.first_name || u.email.split("@")[0],
-              last_name: u.last_name || "",
-              email: u.email,
-              phone: u.phone || "No phone",
-              avatar: initials,
-              segment: segment,
-              ordersCount: orders,
-              ltv: ltv,
-              lastPurchaseDate: u.date_joined ? new Date(u.date_joined).toLocaleDateString("en-US", { month: 'short', day: 'numeric', year: 'numeric' }) : "Never",
-              status: u.is_active ? "Active" : "Inactive",
-              address: "Default billing & shipping address"
-            };
-          });
-          setCustomers(list);
+      const response = await getUsersByQueryApi(query);
+      if (response && response.status === 200 && response.data?.status === "success") {
+        const rawUsers = response.data.data || [];
+        const count = typeof response.data.count === "number" ? response.data.count : rawUsers.length;
+        const nextUrl = response.data.next || null;
+        const prevUrl = response.data.previous || null;
+        const pageFromQuery = Number(new URLSearchParams(query).get("page")) || 1;
+
+        setCurrentPage(pageFromQuery);
+        if (nextUrl && rawUsers.length > 0) {
+          setPageSize(rawUsers.length);
         }
-      } catch (err) {
-        console.error("Failed to fetch backend users:", err);
+        setTotalCount(count);
+        setNextPageUrl(nextUrl);
+        setPrevPageUrl(prevUrl);
+
+        const list = rawUsers.map((u) => {
+          const initials = `${u.first_name?.[0] || ""}${u.last_name?.[0] || ""}`.toUpperCase() || u.email[0].toUpperCase();
+          const orders = u.orders_count !== undefined ? u.orders_count : "-";
+          const ltv = u.ltv !== undefined ? u.ltv : "-";
+          const segment = u.segment || "-";
+
+          return {
+            id: u.id,
+            first_name: u.first_name || u.email.split("@")[0],
+            last_name: u.last_name || "",
+            email: u.email,
+            phone: u.phone || "No phone",
+            avatar: initials,
+            segment: segment,
+            ordersCount: orders,
+            ltv: ltv,
+            lastPurchaseDate: u.date_joined ? new Date(u.date_joined).toLocaleDateString("en-US", { month: 'short', day: 'numeric', year: 'numeric' }) : "Never",
+            status: u.is_active ? "Active" : "Inactive",
+            address: "Default billing & shipping address"
+          };
+        });
+        setCustomers(list);
+
+        if (!query || !query.includes("search=")) {
+          setOverallTotalCount(count);
+          if (!nextUrl && !prevUrl) {
+            setActiveCustomersCount(list.filter(c => c.status === "Active").length);
+          } else {
+            try {
+              const activeRes = await getUsersApi("", "", true, 1, 1);
+              if (activeRes?.status === 200 && typeof activeRes.data?.count === "number") {
+                setActiveCustomersCount(activeRes.data.count);
+              }
+            } catch (activeErr) {
+              console.error("Failed to fetch active user count:", activeErr);
+            }
+          }
+        }
+      } else {
+        setCustomers([]);
+        setTotalCount(0);
+        setNextPageUrl(null);
+        setPrevPageUrl(null);
       }
-    };
-    fetchUsers();
+    } catch (err) {
+      console.error("Failed to fetch backend users:", err);
+      setCustomers([]);
+      setTotalCount(0);
+      setNextPageUrl(null);
+      setPrevPageUrl(null);
+    } finally {
+      setIsTableLoading(false);
+    }
   }, []);
 
-  // Filters
-  const filteredCustomers = customers.filter(c => {
-    const searchLower = searchTerm.toLowerCase();
-    const fullName = `${c.first_name} ${c.last_name}`.toLowerCase();
-    return (
-      fullName.includes(searchLower) ||
-      c.email.toLowerCase().includes(searchLower) ||
-      (c.phone && c.phone.includes(searchLower)) ||
-      c.segment.toLowerCase().includes(searchLower)
-    );
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  // Pagination Logic
-  const totalEntries = filteredCustomers.length;
-  const totalPages = Math.ceil(totalEntries / itemsPerPage);
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentCustomers = filteredCustomers.slice(indexOfFirstItem, indexOfLastItem);
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch.trim()) {
+      params.append("search", debouncedSearch.trim());
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchUsers(params.toString());
+  }, [debouncedSearch, fetchUsers]);
+
+  // Pagination helpers driven by backend API count, next & previous
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const startEntry = totalCount === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endEntry = Math.min(totalCount, (currentPage - 1) * pageSize + customers.length);
+  const currentCustomers = customers;
+
+  const getVisiblePageNumbers = () => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) pages.push("left-ellipsis");
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (end < totalPages - 1) pages.push("right-ellipsis");
+    pages.push(totalPages);
+    return pages;
+  };
+
+  const handleApiPageLink = (pageUrl) => {
+    if (!pageUrl || isTableLoading) return;
+    fetchUsers(extractQueryFromPageUrl(pageUrl));
+  };
 
   const handlePageChange = (pageNumber) => {
-    if (pageNumber >= 1 && pageNumber <= totalPages) {
-      setCurrentPage(pageNumber);
+    if (isTableLoading || pageNumber === currentPage || pageNumber < 1 || pageNumber > totalPages) return;
+    const params = new URLSearchParams();
+    if (debouncedSearch.trim()) {
+      params.append("search", debouncedSearch.trim());
     }
+    if (pageNumber > 1) {
+      params.append("page", String(pageNumber));
+    }
+    fetchUsers(params.toString());
   };
 
   // Open Edit Form
@@ -235,7 +310,7 @@ export default function CustomersManagement() {
               Total Customers
             </span>
             <span className="text-3xl font-extrabold text-slate-800 tracking-tight block">
-              {customers.length > 0 ? customers.length.toLocaleString() : "-"}
+              {overallTotalCount !== null ? overallTotalCount.toLocaleString() : (totalCount > 0 ? totalCount.toLocaleString() : "-")}
             </span>
           </div>
         </div>
@@ -255,7 +330,7 @@ export default function CustomersManagement() {
               Active Customers
             </span>
             <span className="text-3xl font-extrabold text-slate-800 tracking-tight block">
-              {customers.length > 0 ? customers.filter(c => c.status === "Active").length.toLocaleString() : "-"}
+              {activeCustomersCount !== null ? activeCustomersCount.toLocaleString() : (customers.length > 0 ? customers.filter(c => c.status === "Active").length.toLocaleString() : "-")}
             </span>
           </div>
         </div>
@@ -309,17 +384,14 @@ export default function CustomersManagement() {
             </div>
             <input
               type="search"
-              placeholder="Search customers by name or email..."
+              placeholder="Search customers by name, email or phone..."
               value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
+              onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition-all focus:border-[#2C3B5E] focus:bg-white focus:ring-1 focus:ring-[#2C3B5E] font-medium"
             />
           </div>
           <span className="text-xs text-slate-400 font-bold">
-            Showing {indexOfFirstItem + 1} to {Math.min(indexOfLastItem, totalEntries)} of {totalEntries} entries
+            Showing {startEntry} to {endEntry} of {totalCount} entries
           </span>
         </div>
 
@@ -433,41 +505,52 @@ export default function CustomersManagement() {
         </div>
 
         {/* Pagination Footer */}
-        {totalPages > 1 && (
-          <div className="p-5 border-t border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4.5 border-t border-slate-100 text-xs font-bold text-slate-500">
+          <span>Showing {startEntry} to {endEntry} of {totalCount} entries</span>
+          <div className="flex items-center gap-1.5">
             <button
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={currentPage === 1}
-              className="flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              type="button"
+              onClick={() => handleApiPageLink(prevPageUrl)}
+              disabled={!prevPageUrl || isTableLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Previous page"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span>Prev</span>
             </button>
-            <div className="flex items-center gap-1">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+
+            {getVisiblePageNumbers().map((item) =>
+              typeof item === "string" ? (
+                <span key={item} className="px-1 text-slate-400 select-none">
+                  ...
+                </span>
+              ) : (
                 <button
-                  key={page}
-                  onClick={() => handlePageChange(page)}
+                  key={item}
+                  type="button"
+                  onClick={() => handlePageChange(item)}
+                  disabled={isTableLoading}
                   className={`w-7.5 h-7.5 rounded-lg text-xs font-bold flex items-center justify-center transition-all cursor-pointer ${
-                    currentPage === page
-                      ? "bg-[#2C3B5E] text-white shadow-md shadow-[#2C3B5E]/20"
-                      : "text-slate-500 hover:bg-slate-100"
+                    currentPage === item
+                      ? "bg-[#2C3B5E] text-white shadow-sm shadow-[#2C3B5E]/20"
+                      : "border border-slate-200 hover:bg-slate-50 text-slate-600"
                   }`}
                 >
-                  {page}
+                  {item}
                 </button>
-              ))}
-            </div>
+              )
+            )}
+
             <button
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              className="flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              type="button"
+              onClick={() => handleApiPageLink(nextPageUrl)}
+              disabled={!nextPageUrl || isTableLoading}
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 disabled:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Next page"
             >
-              <span>Next</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* View Details / Edit Modal */}
